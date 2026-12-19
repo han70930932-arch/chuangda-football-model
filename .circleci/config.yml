@@ -1,0 +1,55 @@
+version: 2.1
+
+jobs:
+  nightly-check:
+    docker:
+      - image: cimg/python:3.12
+    steps:
+      - checkout
+      - run:
+          name: Byte-compile all Python files
+          command: |
+            set -uo pipefail
+            count="$(find . -path ./.git -prune -o -name '*.py' -print | wc -l)"
+            echo "Python files found: ${count}" | tee nightly-report.txt
+            if python -m compileall -q . 2>&1 | tee -a nightly-report.txt; then
+              echo "compileall: OK (${count} files)" | tee -a nightly-report.txt
+            else
+              echo "compileall: FAILED" | tee -a nightly-report.txt
+              exit 1
+            fi
+      - run:
+          name: Run pytest if tests exist
+          command: |
+            set -uo pipefail
+            if [ -d tests ] && find tests -name 'test_*.py' -print -quit | grep -q .; then
+              python -m pip install --quiet --upgrade pip pytest
+              python -m pytest -q --junitxml=pytest-results.xml 2>&1 | tee -a nightly-report.txt
+              status="${PIPESTATUS[0]}"
+              if [ "${status}" -eq 0 ]; then
+                echo "pytest: OK" | tee -a nightly-report.txt
+              else
+                echo "pytest: FAILED (exit ${status})" | tee -a nightly-report.txt
+                exit "${status}"
+              fi
+            else
+              echo "pytest: SKIPPED (no tests/test_*.py found)" | tee -a nightly-report.txt
+            fi
+      - store_artifacts:
+          path: nightly-report.txt
+      - store_test_results:
+          path: pytest-results.xml
+
+workflows:
+  nightly:
+    triggers:
+      - schedule:
+          cron: "23 18 * * *"
+          filters:
+            branches:
+              only: main
+    jobs:
+      - nightly-check
+  on-push:
+    jobs:
+      - nightly-check
